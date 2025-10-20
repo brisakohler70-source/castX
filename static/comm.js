@@ -1,5 +1,5 @@
 let pc = null;
-let remoteVideo = document.getElementById('remoteVideo');
+let remoteVideo = null; // Will be initialized when DOM is ready
 let GOOS='';
 
 let videoHeight=0;//视频原始高度
@@ -12,10 +12,22 @@ var iceConnectionState='';
 var ws;
 var autoIntervalId=null;
 let log = msg => {
-    document.getElementById('logs').innerHTML += msg + '<br>'
+    const logsEl = document.getElementById('logs');
+    if (logsEl) {
+        logsEl.innerHTML += msg + '<br>'
+    }
 }
 
 function connectWs() {
+    // Initialize remoteVideo if not already done
+    if (!remoteVideo) {
+        remoteVideo = document.getElementById('remoteVideo');
+        if (!remoteVideo) {
+            console.error('ERROR: remoteVideo element not found in DOM');
+            return;
+        }
+    }
+    
     ws = new WebSocket(`ws://${location.host}/ws`);
     ws.onopen = () => {
         log('websocket connected');
@@ -88,6 +100,15 @@ function login() {
     }));
 }
 function initWebRTC() {
+    // Ensure remoteVideo is initialized
+    if (!remoteVideo) {
+        remoteVideo = document.getElementById('remoteVideo');
+        if (!remoteVideo) {
+            console.error('ERROR: Cannot initialize WebRTC - remoteVideo element not found');
+            return;
+        }
+    }
+    
     pc = new RTCPeerConnection({
         // 关键参数：调整jitter buffer策略
         bundlePolicy: 'max-bundle',

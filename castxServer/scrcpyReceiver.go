@@ -108,13 +108,19 @@ func (castx *Castx) handleVideo(_conn net.Conn) error {
 	var lastPts uint64
 	var sendPts uint64
 	var spsChange = false
+	var frameCount = 0
+
+	fmt.Println("✓ Video handler started, waiting for H.264 frames...")
+
 	for {
 		err := readFrameHeader(conn, headerBuf, frameHeader)
 		if err != nil {
+			fmt.Printf("✗ Error reading frame header: %v\n", err)
 			return err
 		}
 
 		if _, err := io.ReadFull(conn, data[:frameHeader.DataLength]); err != nil {
+			fmt.Printf("✗ Error reading frame data: %v\n", err)
 			return err
 		}
 
@@ -123,7 +129,7 @@ func (castx *Castx) handleVideo(_conn net.Conn) error {
 			spsPpsInfo := bytes.Split(data[:frameHeader.DataLength], startCode)
 			if h264Sps != nil {
 				if !bytes.Equal(h264Sps[4:], spsPpsInfo[1]) {
-					fmt.Printf("sps chagne \r\n")
+					fmt.Printf("sps change\r\n")
 					spsChange = true
 				}
 			}
@@ -150,7 +156,10 @@ func (castx *Castx) handleVideo(_conn net.Conn) error {
 			castx.WebrtcServer.SendVideo(h264Pps, int64(frameHeader.PTS))
 		}
 		lastPts = frameHeader.PTS
-		//fmt.Printf("SendVideo pst:%d len:%d\r\n", frameHeader.PTS, frameHeader.DataLength)
+		frameCount++
+		if frameCount%30 == 0 {
+			fmt.Printf("✓ Sending video frames... (frame %d, pts:%d len:%d)\r\n", frameCount, frameHeader.PTS, frameHeader.DataLength)
+		}
 		castx.WebrtcServer.SendVideo(data[:frameHeader.DataLength], int64(frameHeader.PTS))
 	}
 }

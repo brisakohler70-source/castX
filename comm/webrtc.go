@@ -16,6 +16,10 @@ import (
 type WebrtcServer struct {
 	lastVideoTimestamp          int64
 	lastAudioTimestamp          int64
+	firstVideoTimestamp         int64
+	firstAudioTimestamp         int64
+	videoStartTime              time.Time
+	audioStartTime              time.Time
 	webRtcConnectionStateChange func(int, int)
 	outboundVideoTrack          *webrtc.TrackLocalStaticSample
 	outboundAudioTrack          *webrtc.TrackLocalStaticSample
@@ -29,16 +33,29 @@ func (webrtcServer *WebrtcServer) SetWebRtcConnectionStateChange(_webRtcConnecti
 func (webrtcServer *WebrtcServer) SendVideo(nal []byte, timestamp int64) error {
 	var duration time.Duration = 0
 	if webrtcServer.lastVideoTimestamp == 0 {
+		webrtcServer.lastVideoTimestamp = timestamp
+		webrtcServer.videoStartTime = time.Now()
 		duration = time.Second / 40
 	} else {
-		duration = time.Duration(timestamp-webrtcServer.lastVideoTimestamp) * time.Microsecond
+		// Calculate duration based on PTS difference
+		ptsDiff := timestamp - webrtcServer.lastVideoTimestamp
+		duration = time.Duration(ptsDiff) * time.Microsecond
+		webrtcServer.lastVideoTimestamp = timestamp
 	}
-	webrtcServer.lastVideoTimestamp = timestamp
+
 	nal = addStartCodeIfNeeded(nal)
+
+	// Use elapsed time from start instead of absolute timestamp
+	sampleTimestamp := webrtcServer.videoStartTime.Add(time.Duration(timestamp-webrtcServer.firstVideoTimestamp) * time.Microsecond)
+	if webrtcServer.firstVideoTimestamp == 0 {
+		webrtcServer.firstVideoTimestamp = timestamp
+		sampleTimestamp = webrtcServer.videoStartTime
+	}
+
 	return webrtcServer.outboundVideoTrack.WriteSample(media.Sample{
 		Data:      nal,
 		Duration:  duration,
-		Timestamp: time.UnixMicro(timestamp),
+		Timestamp: sampleTimestamp,
 	})
 
 }
