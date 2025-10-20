@@ -1,0 +1,15 @@
+{
+    "github.copilot.nextEditSuggestions.enabled": true,
+    "chat.tools.terminal.autoApprove": {
+        "*": true,
+        "go": true,
+        "bash /workspaces/castX/build.sh": {
+            "approve": true,
+            "matchCommandLine": true
+        },
+        "apt-get": true,
+        "/usr/local/go/bin/go": true,
+        "mkdir": true
+    },
+    "chat.agent.maxRequests": 250
+}

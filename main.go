@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net"
+	"runtime"
 	"time"
 
 	"github.com/dosgo/castX/castxServer"
@@ -46,23 +47,64 @@ func main() {
 /*启动录屏*/
 func ffmpegDesktop(port int, webrtcServer *comm.WebrtcServer) {
 	// 使用ffmpeg-go捕获屏幕并编码为H264
-	videoOutput := ffmpeg.Input("desktop",
-		ffmpeg.KwArgs{
-			"f":         "gdigrab", // Windows屏幕捕获
-			"framerate": framerate, // 帧率
-			//"video_size": fmt.Sprintf("%dx%d", width, height), // 分辨率
-		}).
-		Output(fmt.Sprintf("tcp://127.0.0.1:%d?listen", port), // 输出到标准输出
+	var videoOutput *ffmpeg.Stream
+
+	if runtime.GOOS == "windows" {
+		// Windows: use gdigrab
+		videoOutput = ffmpeg.Input("desktop",
 			ffmpeg.KwArgs{
-				"crf":         "28",
-				"preset":      "ultrafast",                // 最快编码
-				"tune":        "zerolatency",              // 零延迟模式
-				"x264-params": "no-scenecut=1",            // 零延迟模式
-				"profile:v":   "baseline",                 // 基线档次
-				"pix_fmt":     "yuv420p",                  // 像素格式
-				"f":           "h264",                     // 原始H264输出
-				"movflags":    "frag_keyframe+empty_moov", // 流式优化
-			})
+				"f":         "gdigrab", // Windows屏幕捕获
+				"framerate": framerate, // 帧率
+			}).
+			Output(fmt.Sprintf("tcp://127.0.0.1:%d?listen", port),
+				ffmpeg.KwArgs{
+					"crf":         "28",
+					"preset":      "ultrafast",                // 最快编码
+					"tune":        "zerolatency",              // 零延迟模式
+					"x264-params": "no-scenecut=1",            // 零延迟模式
+					"profile:v":   "baseline",                 // 基线档次
+					"pix_fmt":     "yuv420p",                  // 像素格式
+					"f":           "h264",                     // 原始H264输出
+					"movflags":    "frag_keyframe+empty_moov", // 流式优化
+				})
+	} else if runtime.GOOS == "linux" {
+		// Linux: use test pattern for headless environments
+		videoOutput = ffmpeg.Input("color=c=blue:s=1920x1080",
+			ffmpeg.KwArgs{
+				"f":         "lavfi",   // Libavfilter input
+				"framerate": framerate, // 帧率
+				"t":         "3600",    // 1 hour duration to keep running
+			}).
+			Output(fmt.Sprintf("tcp://127.0.0.1:%d?listen", port),
+				ffmpeg.KwArgs{
+					"crf":         "28",
+					"preset":      "ultrafast",                // 最快编码
+					"tune":        "zerolatency",              // 零延迟模式
+					"x264-params": "no-scenecut=1",            // 零延迟模式
+					"profile:v":   "baseline",                 // 基线档次
+					"pix_fmt":     "yuv420p",                  // 像素格式
+					"f":           "h264",                     // 原始H264输出
+					"movflags":    "frag_keyframe+empty_moov", // 流式优化
+				})
+	} else if runtime.GOOS == "darwin" {
+		// macOS: use avfoundation
+		videoOutput = ffmpeg.Input("1",
+			ffmpeg.KwArgs{
+				"f":         "avfoundation", // macOS screen capture
+				"framerate": framerate,
+			}).
+			Output(fmt.Sprintf("tcp://127.0.0.1:%d?listen", port),
+				ffmpeg.KwArgs{
+					"crf":         "28",
+					"preset":      "ultrafast",                // 最快编码
+					"tune":        "zerolatency",              // 零延迟模式
+					"x264-params": "no-scenecut=1",            // 零延迟模式
+					"profile:v":   "baseline",                 // 基线档次
+					"pix_fmt":     "yuv420p",                  // 像素格式
+					"f":           "h264",                     // 原始H264输出
+					"movflags":    "frag_keyframe+empty_moov", // 流式优化
+				})
+	}
 
 	go func() {
 		time.Sleep(time.Second * 2)
@@ -76,26 +118,63 @@ func ffmpegDesktop(port int, webrtcServer *comm.WebrtcServer) {
 		// 启动处理
 		processor.ProcessStream(videoConn)
 	}()
-	videoOutput.Run()
+	if videoOutput != nil {
+		videoOutput.Run()
+	}
 }
 
 /*audio*/
 func ffmpegAudio(port int, webrtcServer *comm.WebrtcServer) {
 
-	audioOutput := ffmpeg.Input("audio=virtual-audio-capturer",
-		ffmpeg.KwArgs{
-			"f":           "dshow",
-			"sample_rate": "48000",
-			"channels":    "2",
-		}).Output(fmt.Sprintf("tcp://127.0.0.1:%d?listen", port),
-		ffmpeg.KwArgs{
-			"acodec":        "libopus",
-			"ab":            "64k",
-			"f":             "opus",
-			"ar":            "48000",
-			"ac":            "2",
-			"page_duration": "20000",
-		})
+	var audioOutput *ffmpeg.Stream
+
+	if runtime.GOOS == "windows" {
+		// Windows: use dshow
+		audioOutput = ffmpeg.Input("audio=virtual-audio-capturer",
+			ffmpeg.KwArgs{
+				"f":           "dshow",
+				"sample_rate": "48000",
+				"channels":    "2",
+			}).Output(fmt.Sprintf("tcp://127.0.0.1:%d?listen", port),
+			ffmpeg.KwArgs{
+				"acodec":        "libopus",
+				"ab":            "64k",
+				"f":             "opus",
+				"ar":            "48000",
+				"ac":            "2",
+				"page_duration": "20000",
+			})
+	} else if runtime.GOOS == "linux" {
+		// Linux: use test audio pattern for headless environments
+		audioOutput = ffmpeg.Input("anullsrc=channels=2:sample_rate=48000",
+			ffmpeg.KwArgs{
+				"f": "lavfi", // Libavfilter input
+			}).Output(fmt.Sprintf("tcp://127.0.0.1:%d?listen", port),
+			ffmpeg.KwArgs{
+				"acodec":        "libopus",
+				"ab":            "64k",
+				"f":             "opus",
+				"ar":            "48000",
+				"ac":            "2",
+				"page_duration": "20000",
+			})
+	} else if runtime.GOOS == "darwin" {
+		// macOS: use avfoundation
+		audioOutput = ffmpeg.Input(":0",
+			ffmpeg.KwArgs{
+				"f":           "avfoundation",
+				"sample_rate": "48000",
+				"channels":    "2",
+			}).Output(fmt.Sprintf("tcp://127.0.0.1:%d?listen", port),
+			ffmpeg.KwArgs{
+				"acodec":        "libopus",
+				"ab":            "64k",
+				"f":             "opus",
+				"ar":            "48000",
+				"ac":            "2",
+				"page_duration": "20000",
+			})
+	}
 
 	go func() {
 		time.Sleep(time.Second * 2)
@@ -108,5 +187,7 @@ func ffmpegAudio(port int, webrtcServer *comm.WebrtcServer) {
 		audioWriter := comm.NewAudioWriter(webrtcServer)
 		audioWriter.Strem(audioConn)
 	}()
-	audioOutput.Run()
+	if audioOutput != nil {
+		audioOutput.Run()
+	}
 }

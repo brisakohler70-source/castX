@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"sync"
@@ -88,20 +89,45 @@ func (scrcpyClient *ScrcpyClient) adbConnectOk(adbClient *libadb.AdbClient, savP
 		}()
 		localFile := fmt.Sprintf("%sscrcpy-server-v3.1", savPath)
 		writeIfMD5Mismatch(localFile)
-		pushErr := adbClient.Push(localFile, "/data/local/tmp/scrcpy-server", 0644)
-		fmt.Printf("pushErr:%+v\r\n", pushErr)
+
+		// Use system adb command instead of libadb
+		deviceAddr := adbClient.PeerName
+		fmt.Printf("Using device: %s\n", deviceAddr)
+
+		// Push scrcpy-server
+		fmt.Println("Pushing scrcpy-server to device...")
+		pushCmd := exec.Command("adb", "-s", deviceAddr, "push", localFile, "/data/local/tmp/scrcpy-server")
+		pushOutput, pushErr := pushCmd.CombinedOutput()
+		if pushErr != nil {
+			fmt.Printf("Push failed: %v\nOutput: %s\n", pushErr, string(pushOutput))
+			return
+		}
+		fmt.Printf("✓ Push successful: %s\n", string(pushOutput))
 
 		scid := GenerateSCID()
-		reverseErr := adbClient.Reverse(fmt.Sprintf("localabstract:scrcpy_%s", scid), fmt.Sprintf("tcp:%d", reversePort))
-		fmt.Printf("ReverseErr:%+v\r\n", reverseErr)
+
+		// Setup reverse port forwarding
+		fmt.Printf("Setting up reverse port forward for scid: %s\n", scid)
+		reverseCmd := exec.Command("adb", "-s", deviceAddr, "reverse", fmt.Sprintf("localabstract:scrcpy_%s", scid), fmt.Sprintf("tcp:%d", reversePort))
+		reverseOutput, reverseErr := reverseCmd.CombinedOutput()
+		if reverseErr != nil {
+			fmt.Printf("Reverse failed: %v\nOutput: %s\n", reverseErr, string(reverseOutput))
+			return
+		}
+		fmt.Printf("✓ Reverse successful: %s\n", string(reverseOutput))
+
 		time.Sleep(time.Millisecond * 800)
-		//repeat-previous-frame-after=0
-		// audio-output-buffer=100 --audio-buffer=100
-		//'profile=4200,b-frames=0,preset=ultrafast'
-		//repeat-previous-frame-after=5
-		//video_codec_options=profile=65536
-		cmd := fmt.Sprintf("CLASSPATH=/data/local/tmp/scrcpy-server app_process / com.genymobile.scrcpy.Server 3.1 scid=%s  log_level=debug cleanup=true video_bit_rate=4000000   %s", scid, maxSize)
-		adbClient.ShellCmd(cmd, true)
+
+		// Start scrcpy server on device
+		fmt.Println("Starting scrcpy-server on device...")
+		cmd := fmt.Sprintf("CLASSPATH=/data/local/tmp/scrcpy-server app_process / com.genymobile.scrcpy.Server 3.1 scid=%s log_level=debug cleanup=true video_bit_rate=4000000 %s", scid, maxSize)
+		shellCmd := exec.Command("adb", "-s", deviceAddr, "shell", cmd)
+		shellOutput, shellErr := shellCmd.CombinedOutput()
+		if shellErr != nil {
+			fmt.Printf("Shell command failed: %v\nOutput: %s\n", shellErr, string(shellOutput))
+			return
+		}
+		fmt.Printf("✓ Scrcpy server started: %s\n", string(shellOutput))
 
 	}()
 	scrcpyClient.castx.Config.AdbConnect = true
@@ -195,4 +221,54 @@ func (a *WebsocketConnAdapter) Write(b []byte) (int, error) {
 func (a *WebsocketConnAdapter) Close() error {
 	// 发送一个关闭消息并关闭连接
 	return a.conn.Close()
+}
+
+// AutoConnectAdb attempts to auto-connect to an ADB device and start scrcpy server
+func (scrcpyClient *ScrcpyClient) AutoConnectAdb(address string, port int, savePath string) error {
+	fmt.Printf("Attempting to connect to ADB device at %s:%d...\n", address, port)
+
+	// First, use system adb to connect to the device
+	connectCmd := exec.Command("adb", "connect", fmt.Sprintf("%s:%d", address, port))
+	connectOutput, err := connectCmd.CombinedOutput()
+	if err != nil {
+		fmt.Printf("Warning: adb connect failed: %v\n", err)
+		fmt.Printf("Output: %s\n", string(connectOutput))
+	} else {
+		fmt.Printf("ADB connect output: %s", string(connectOutput))
+	}
+
+	// Give the connection time to establish
+	time.Sleep(1 * time.Second)
+
+	// Check connected devices
+	devicesCmd := exec.Command("adb", "devices")
+	devicesOutput, err := devicesCmd.CombinedOutput()
+	if err == nil {
+		fmt.Printf("Connected ADB devices:\n%s\n", string(devicesOutput))
+	}
+
+	// Use user's ADB keys if savePath is empty
+	certFile := fmt.Sprintf("%sadbkey.pub", savePath)
+	keyFile := fmt.Sprintf("%sadbkey.key", savePath)
+
+	if savePath == "" {
+		// Use the current user's ADB keys from ~/.android/
+		homeDir, err := os.UserHomeDir()
+		if err == nil {
+			certFile = filepath.Join(homeDir, ".android", "adbkey.pub")
+			keyFile = filepath.Join(homeDir, ".android", "adbkey")
+		}
+	}
+
+	fmt.Printf("Using ADB keys from: %s\n", filepath.Dir(certFile))
+
+	// Create ADB client with the device address as PeerName
+	var adbClient = libadb.AdbClient{CertFile: certFile, KeyFile: keyFile, PeerName: fmt.Sprintf("%s:%d", address, port)}
+
+	fmt.Println("Starting scrcpy server...")
+	time.Sleep(300 * time.Millisecond)
+
+	scrcpyClient.adbConnectOk(&adbClient, savePath, 6000)
+
+	return nil
 }

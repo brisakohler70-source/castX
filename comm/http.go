@@ -41,6 +41,17 @@ func isPrivateIPv4(ipAddr string) bool {
 	if ip = ip.To4(); ip == nil {
 		return false // 不是IPv4
 	}
-	return ip.IsPrivate() || // 192.168.0.0/16
-		ip.IsLoopback() // 127.0.0.0/8
+
+	// Check standard private ranges
+	if ip.IsPrivate() || ip.IsLoopback() {
+		return true
+	}
+
+	// Check Tailscale IP range (100.64.0.0/10)
+	// Tailscale uses this reserved range for VPN addresses
+	if len(ip) == 4 && ip[0] == 100 && (ip[1] >= 64 && ip[1] < 128) {
+		return true
+	}
+
+	return false
 }
